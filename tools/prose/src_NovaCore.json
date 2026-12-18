@@ -1,0 +1,295 @@
+{
+  "_FILE_": {
+    "Title": ["Nova - core services"],
+    "Description": ["Shared engine services: vtable access, interface identifiers, HRESULT names,",
+                    "the journal, 0xAARRGGBB colours, numeric helpers and struct pools.",
+                    "Vtable indexes come from NovaABI.au3, generated from the official headers -",
+                    "no positional tags, so a method can never be called at the wrong slot."]
+  },
+  "_Nova_SetLog": {
+    "Description": ["Routes the engine journal to a file and chooses how much detail it keeps."],
+    "Parameters": ["$sChemin - full path of the journal file (UTF-8, replaced on each call)",
+                   "$iNiveau - 0 = off, 1 = errors only, 2 = errors and warnings (default), 3 = full trace"],
+    "Return values": ["Success: 1.",
+                      "Failure: 0 and @error = $NOVA_ERR_IO when the file cannot be created."],
+    "Remarks": ["Level 0 only switches logging off, no file is touched. May be called before _Nova_Create()."],
+    "Related": ["_Nova_LastError", "__Nova_Log"],
+    "Example": ["_Nova_SetLog(@ScriptDir & \"\\nova.log\", 3)"]
+  },
+  "__Nova_Log": {
+    "Description": ["Appends one timestamped line when the message level is enabled."],
+    "Parameters": ["$iNiveau - severity of this line, compared to $iNiveau given to _Nova_SetLog()",
+                   "$sMsg - text without line break"],
+    "Return values": ["Success: 1. Failure: 0 when logging is off or the file is unavailable."],
+    "Related": ["_Nova_SetLog"]
+  },
+  "_Nova_LastError": {
+    "Description": ["Returns the last engine failure as a sentence a developer can read."],
+    "Parameters": ["(none)"],
+    "Return values": ["String - empty as long as nothing failed since _Nova_Create()."],
+    "Remarks": ["Every public function that gives up writes its reason here before returning 0, so read it right after the failing call."],
+    "Related": ["_Nova_SetLog", "__Nova_Fail"]
+  },
+  "_Nova_Version": {
+    "Description": ["Returns the engine version as a dotted string."],
+    "Parameters": ["(none)"],
+    "Return values": ["String - for example 1.0.0."],
+    "Related": ["$NOVA_VERSION", "$NOVA_BUILD"],
+    "Example": ["ConsoleWrite(_Nova_Version() & @LF)"]
+  },
+  "__Nova_HRName": {
+    "Description": ["Translates a COM HRESULT into its symbolic name."],
+    "Parameters": ["$hr - signed return code of a COM call"],
+    "Return values": ["String - symbolic name, or the hexadecimal code when it is not known."],
+    "Remarks": ["Only the codes this engine can actually meet are listed; anything else shows as 0x........ so an unknown code stays visible instead of looking like success."],
+    "Related": ["_Nova_HRText"]
+  },
+  "_Nova_HRText": {
+    "Description": ["Describes a COM HRESULT or a Win32 error code in plain text."],
+    "Parameters": ["$hr - code returned by COM, or a Win32 error from @error after DllCall()"],
+    "Return values": ["String - name and hexadecimal code."],
+    "Related": ["__Nova_HRName", "__Nova_Fail"]
+  },
+  "__Nova_Fail": {
+    "Description": ["Records a failure, then hands back the SetError() call the caller must return."],
+    "Parameters": ["$sContexte - prefix naming the failing call site",
+                   "$hr - COM or Win32 code to describe",
+                   "$iErr - @error value the caller should hand to the user ($NOVA_ERR_HR by default)"],
+    "Return values": ["Always 0. Write it as: Return __Nova_Fail(...)"],
+    "Related": ["_Nova_LastError", "_Nova_HRText"]
+  },
+  "_Nova_LoadLib": {
+    "Description": ["Loads a system DLL once and hands back the same handle on every later call."],
+    "Parameters": ["$sDll - file name only, for example d2d1.dll"],
+    "Return values": ["Success: module handle.",
+                      "Failure: 0 and @error = $NOVA_ERR_PARAM (empty name), $NOVA_ERR_FULL (8 modules already loaded) or $NOVA_ERR_DLL (file missing)."],
+    "Remarks": ["Never call FreeLibrary() on the result: _Nova_FreeLibs() owns those handles."],
+    "Related": ["_Nova_LoadCoreLibs", "_Nova_FreeLibs"]
+  },
+  "_Nova_LoadCoreLibs": {
+    "Description": ["Loads the five DLLs the engine needs: d3d11, dxgi, d2d1, dwrite and windowscodecs."],
+    "Parameters": ["(none)"],
+    "Return values": ["Success: 1. Failure: 0 and @error = $NOVA_ERR_UNSUPPORTED."],
+    "Remarks": ["_Nova_LastError() names the missing library, which is how a user finds out the machine lacks the Media Feature Pack."],
+    "Related": ["_Nova_LoadLib", "_Nova_Create"]
+  },
+  "_Nova_FreeLibs": {
+    "Description": ["Releases every handle taken by _Nova_LoadLib(), last loaded first."],
+    "Parameters": ["(none)"],
+    "Return values": ["Always 1."],
+    "Remarks": ["Called by _Nova_Destroy(); running it twice is harmless."],
+    "Related": ["_Nova_LoadLib", "_Nova_Destroy"]
+  },
+  "__Nova_GUIDPool": {
+    "Description": ["Reserves, once and for all, the memory that holds the GUID structs."],
+    "Parameters": ["(none)"],
+    "Return values": ["Success: DllStruct covering the whole pool. Failure: 0 when the allocation fails."],
+    "Remarks": ["One block instead of a DllStructCreate per COM call: the render loop never allocates."],
+    "Related": ["__Nova_IID", "__Nova_Pool"]
+  },
+  "__Nova_IID": {
+    "Description": ["Turns a GUID string into a pointer to the bytes COM expects."],
+    "Parameters": ["$sGuid - {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} or the 32 bare hex digits"],
+    "Return values": ["Success: pointer to 16 bytes.",
+                      "Failure: 0 - bad format or allocation refused."],
+    "Remarks": ["Data1, Data2 and Data3 are stored little endian, Data4 keeps written order. Pool slots are reused round robin, so the pointer is only good until $NOVA_GUID_SLOTS further calls: copy it if you keep it."],
+    "Related": ["__Nova_GUIDPool", "__Nova_QI"]
+  },
+  "__Nova_FN": {
+    "Description": ["Reads the address of one COM method out of an object vtable."],
+    "Parameters": ["$pObj - pointer to the interface",
+                   "$iSlot - method index taken from NovaABI.au3, for example $NOVA_VT_IUNKNOWN_RELEASE"],
+    "Return values": ["Success: function pointer to pass to DllCallAddress().",
+                      "Failure: 0 for a null object or a null table."],
+    "Remarks": ["The slot is a named constant, never a guessed position: a wrong index would call an adjacent method and corrupt memory instead of failing."],
+    "Related": ["__Nova_FNC", "$NOVA_VT_IUNKNOWN_QUERYINTERFACE"]
+  },
+  "__Nova_FNC": {
+    "Description": ["Same as __Nova_FN but reuses the vtable read for the last object seen."],
+    "Parameters": ["$pObj - pointer to the interface",
+                   "$iSlot - method index from NovaABI.au3"],
+    "Return values": ["Success: function pointer. Failure: 0."],
+    "Remarks": ["Meant for the draw loop, which calls dozens of methods on the same target. __Nova_Release() drops the cache, because the table may stop existing."],
+    "Related": ["__Nova_FN"]
+  },
+  "__Nova_QI": {
+    "Description": ["Asks a COM object for a different interface (IUnknown::QueryInterface)."],
+    "Parameters": ["$pObj - interface the object already answers to",
+                   "$sIID - GUID of the interface being asked for",
+                   "$pOut - receives the new pointer, forced to 0 before the call"],
+    "Return values": ["Success: 1.",
+                      "Failure: 0 and @error = $NOVA_ERR_PARAM, $NOVA_ERR_STATE or $NOVA_ERR_DLL."],
+    "Remarks": ["The new pointer already owns a reference: hand it to __Nova_Track() so shutdown releases it."],
+    "Related": ["__Nova_FN", "__Nova_Track", "__Nova_IID"]
+  },
+  "__Nova_AddRef": {
+    "Description": ["Increases the reference count of a COM object."],
+    "Parameters": ["$pObj - pointer to the interface"],
+    "Return values": ["New count, 0 when the pointer is null or the call failed."],
+    "Related": ["__Nova_Release", "__Nova_FN"]
+  },
+  "__Nova_Release": {
+    "Description": ["Decreases the reference count and lets COM destroy the object at zero."],
+    "Parameters": ["$pObj - pointer to the interface"],
+    "Return values": ["Remaining count, 0 when the pointer is null or the call failed."],
+    "Remarks": ["Do not release a pointer the engine still owns; register it with __Nova_Track() and let _Nova_Destroy() order the releases."],
+    "Related": ["__Nova_AddRef", "__Nova_Track", "__Nova_ReleaseAllTracked"]
+  },
+  "__Nova_Track": {
+    "Description": ["Registers a COM pointer so shutdown releases it automatically."],
+    "Parameters": ["$pObj - pointer to register",
+                   "$sNom - label used by the journal only"],
+    "Return values": ["The pointer it was given, 0 if it was null."],
+    "Remarks": ["Release order is the reverse of creation, which is what COM needs when objects hold each other."],
+    "Related": ["__Nova_ReleaseAllTracked", "__Nova_QI"]
+  },
+  "__Nova_ReleaseAllTracked": {
+    "Description": ["Releases every tracked pointer, newest first, then empties the list."],
+    "Parameters": ["(none)"],
+    "Return values": ["None."],
+    "Remarks": ["Also reached when the process dies by accident, through the OnExit hook."],
+    "Related": ["__Nova_Track", "_Nova_Destroy"]
+  },
+  "__Nova_Pool": {
+    "Description": ["Reserves one memory block able to hold $n structs of the same layout."],
+    "Parameters": ["$sForm - DllStruct layout, for example float[4]",
+                   "$n - number of structs"],
+    "Return values": ["Success: DllStruct of $n * sizeof($sForm) bytes. Failure: 0 for an unreadable layout."],
+    "Remarks": ["Built at startup, then only reused. Measuring found DllStructCreate inside the draw loop costlier than a plain call."],
+    "Related": ["__Nova_PoolAt", "__Nova_GUIDPool"]
+  },
+  "__Nova_PoolAt": {
+    "Description": ["Maps struct number $i of a pool made by __Nova_Pool()."],
+    "Parameters": ["$tPool - the pool struct",
+                   "$sForm - layout, must match the one given to __Nova_Pool()",
+                   "$i - index, 0 based"],
+    "Return values": ["Success: DllStruct sharing the pool memory. Failure: 0 when the pool is missing."],
+    "Remarks": ["The result borrows the pool: keep the pool alive as long as you read the struct."],
+    "Related": ["__Nova_Pool"]
+  },
+  "_Nova_Alpha": {
+    "Description": ["Extracts the alpha channel of a 0xAARRGGBB colour as a float."],
+    "Parameters": ["$iABGR - colour packed as 0xAARRGGBB"],
+    "Return values": ["Number from 0.0 (fully transparent) to 1.0 (opaque)."],
+    "Related": ["_Nova_RGBA", "__Nova_ColorSplit"]
+  },
+  "__Nova_ColorToStruct": {
+    "Description": ["Writes a 0xAARRGGBB colour into a D2D_COLOR_F struct, premultiplied by alpha."],
+    "Parameters": ["$tColor - struct of four floats: r, g, b, a",
+                   "$iABGR - colour packed as 0xAARRGGBB"],
+    "Return values": ["Success: 1. Failure: 0 when $tColor is missing."],
+    "Remarks": ["Direct2D reads premultiplied channels. Passing plain channels leaves a white halo around every translucent colour."],
+    "Related": ["__Nova_ColorSplit", "_Nova_RGBA"]
+  },
+  "__Nova_ColorSplit": {
+    "Description": ["Decodes a 0xAARRGGBB colour into four floats, with alpha kept separate."],
+    "Parameters": ["$iABGR - colour packed as 0xAARRGGBB",
+                   "$fA - receives alpha 0.0 to 1.0",
+                   "$fR - receives red, not premultiplied",
+                   "$fG - receives green, not premultiplied",
+                   "$fB - receives blue, not premultiplied"],
+    "Return values": ["Always 1; the four values come back through ByRef."],
+    "Remarks": ["Used where opacity must travel apart from the colour, such as gradients and fades."],
+    "Related": ["__Nova_ColorToStruct", "_Nova_Alpha"]
+  },
+  "_Nova_RGB": {
+    "Description": ["Builds an opaque 0xAARRGGBB colour from red, green and blue."],
+    "Parameters": ["$r - red, 0 to 255",
+                   "$g - green, 0 to 255",
+                   "$b - blue, 0 to 255"],
+    "Return values": ["Integer colour with alpha FF."],
+    "Related": ["_Nova_RGBA", "_Nova_ClearColor"],
+    "Example": ["_Nova_ClearColor(_Nova_RGB(58, 110, 176))"]
+  },
+  "_Nova_RGBA": {
+    "Description": ["Builds a 0xAARRGGBB colour with an explicit alpha byte."],
+    "Parameters": ["$r - red, 0 to 255",
+                   "$g - green, 0 to 255",
+                   "$b - blue, 0 to 255",
+                   "$a - alpha, 0 to 255"],
+    "Return values": ["Integer colour."],
+    "Remarks": ["Alpha here is a byte, not a float: _Nova_RGBA(0, 0, 0, 128) is half transparent."],
+    "Related": ["_Nova_RGB", "_Nova_Alpha"]
+  },
+  "_Nova_Clamp": {
+    "Description": ["Limits a value to a range."],
+    "Parameters": ["$v - value to keep inside",
+                   "$lo - lower bound",
+                   "$hi - upper bound"],
+    "Return values": ["$v inside the range, otherwise the nearest bound."],
+    "Related": ["_Nova_Lerp"],
+    "Example": ["$alpha = _Nova_Clamp($alpha, 0, 1)"]
+  },
+  "_Nova_Lerp": {
+    "Description": ["Linear interpolation between two values."],
+    "Parameters": ["$a - value reached at $t = 0",
+                   "$b - value reached at $t = 1",
+                   "$t - position between the two"],
+    "Return values": ["Number. Not clamped: a $t outside 0 to 1 extrapolates."],
+    "Remarks": ["Feed it the delta time given to Update() so a mix stays identical whatever the frame rate."],
+    "Related": ["_Nova_Clamp"]
+  },
+  "_Nova_Sign": {
+    "Description": ["Returns the sign of a value as -1, 0 or 1."],
+    "Parameters": ["$v - value to test"],
+    "Return values": ["1 above zero, -1 below, 0 for zero."],
+    "Related": ["_Nova_Clamp"]
+  },
+  "_Nova_Min": {
+    "Description": ["Returns the smaller of two values."],
+    "Parameters": ["$a - first value", "$b - second value"],
+    "Return values": ["The smaller, or either one when they match."],
+    "Remarks": ["AutoIt has Min() and Max() already; this exists so engine code stays readable and works the same with strings of digits."],
+    "Related": ["_Nova_Max"]
+  },
+  "_Nova_Max": {
+    "Description": ["Returns the larger of two values."],
+    "Parameters": ["$a - first value", "$b - second value"],
+    "Return values": ["The larger, or either one when they match."],
+    "Related": ["_Nova_Min"]
+  },
+  "_Nova_Sqrt": {
+    "Description": ["Square root that never fails on a negative input."],
+    "Parameters": ["$v - value to square root"],
+    "Return values": ["Square root, or 0 when $v is negative."],
+    "Remarks": ["A rounded length can come back as -0.0000001; a plain ^ 0.5 would turn that into a string and poison the arithmetic downstream."],
+    "Related": ["_Nova_Dist"]
+  },
+  "_Nova_Dist": {
+    "Description": ["Euclidean distance between two points."],
+    "Parameters": ["$x1 - first point, horizontal",
+                   "$y1 - first point, vertical",
+                   "$x2 - second point, horizontal",
+                   "$y2 - second point, vertical"],
+    "Return values": ["Number, always positive or zero."],
+    "Related": ["_Nova_Sqrt"]
+  },
+  "__Nova_S16": {
+    "Description": ["Reinterprets an unsigned 16-bit word as a signed one."],
+    "Parameters": ["$v - word from 0 to 65535"],
+    "Return values": ["Number from -32768 to 32767."],
+    "Remarks": ["Mouse wheels and gamepad axes arrive unsigned: 0xFFFF means -1, and comparing it raw makes a scroll down look like a huge scroll up."],
+    "Related": ["__Nova_LoWord", "__Nova_HiWord"]
+  },
+  "__Nova_LoWord": {
+    "Description": ["Reads the low 16 bits of a value holding two packed words."],
+    "Parameters": ["$v - packed value, typically a wParam or lParam"],
+    "Return values": ["Unsigned word, 0 to 65535."],
+    "Remarks": ["Not signed; chain __Nova_S16(__Nova_LoWord($l)) when the word can be negative."],
+    "Related": ["__Nova_HiWord", "__Nova_S16"]
+  },
+  "__Nova_HiWord": {
+    "Description": ["Reads the high 16 bits of a value holding two packed words."],
+    "Parameters": ["$v - packed value, typically a wParam or lParam"],
+    "Return values": ["Unsigned word, 0 to 65535."],
+    "Related": ["__Nova_LoWord", "__Nova_S16"]
+  },
+  "__Nova_NeedInit": {
+    "Description": ["Guard every public function runs before it touches the graphics state."],
+    "Parameters": ["$sFonction - name of the calling function, used in the error text"],
+    "Return values": ["Success: 1.",
+                      "Failure: 0, @error = $NOVA_ERR_INIT, and _Nova_LastError() names the function."],
+    "Remarks": ["Costs one global comparison and turns a null pointer call into a message the developer can print."],
+    "Related": ["_Nova_Create", "_Nova_Destroy", "_Nova_LastError"]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "_FILE_": {
+    "Title": ["Nova - capture and PNG encoding"],
+    "Description": ["Rebuilds a scene on a software render target sitting on a DIB section,",
+                    "then writes the pixels as a PNG through GDI+.",
+                    "The WIC encoders are unusable from AutoIt, which is why the encoder here",
+                    "is Gdiplus; decoding stays on the WIC side, in NovaGfx.au3."]
+  },
+  "__NC_SafeW": {
+    "Description": ["Reads up to $iMax wide characters from a pointer, stopping at the first nul."],
+    "Remarks": ["A pointer into freed memory must not turn a diagnostic into a crash."],
+    "Related": ["__NC_GdipPng"]
+  },
+  "__NC_GdipStart": {
+    "Description": ["Starts GDI+ once and keeps the token shutdown needs."],
+    "Return values": ["Success: 1. Failure: 0 and @error = $NOVA_ERR_DLL."]
+  },
+  "__NC_FindCodec": {
+    "Description": ["Asks GDI+ for the PNG encoder class id and writes it into $tClsid."],
+    "Return values": ["Success: 1. Failure: 0 when no PNG encoder is registered."]
+  },
+  "__NC_GdipPng": {
+    "Description": ["Writes a BGRA pixel block to a PNG file through GDI+."],
+    "Parameters": ["$sPath - destination file", "$pPixels - pointer to the first pixel row", "$iPitch - bytes per row, padding included", "$iW - width in pixels", "$iH - height in pixels"],
+    "Return values": ["Success: 1. Failure: 0 and @error = $NOVA_ERR_IO or $NOVA_ERR_HR."],
+    "Remarks": ["GDI+ builds the bitmap from a memory DC, so the pitch must be handed over as it is."],
+    "Related": ["_Nova_Capture"]
+  },
+  "__Nova_CapRig": {
+    "Description": ["Builds the software target and its DIB section for a capture of $iW by $iH."],
+    "Return values": ["Success: 1. Failure: 0 and @error = $NOVA_ERR_HR."],
+    "Remarks": ["Reused between captures; only a different size forces a rebuild."]
+  },
+  "__Nova_CapFree": {
+    "Description": ["Releases the capture rig, keeping the DIB when another capture follows."],
+    "Parameters": ["$iKeepDib - 1 leaves the DIB section allocated"]
+  },
+  "__Nova_CapBitmap": {
+    "Description": ["Returns the software twin of a GPU bitmap, decoding its file again if needed."],
+    "Parameters": ["$hImg - image handle from _Nova_LoadImage()"],
+    "Return values": ["Success: pointer to an ID2D1Bitmap living on the capture target. Failure: 0."],
+    "Remarks": ["An ID2D1Bitmap only draws on the target that created it, so capture needs its own copy."],
+    "Related": ["_Nova_LoadImage"]
+  },
+  "_Nova_Capture": {
+    "Description": ["Writes a faithful PNG of the scene by replaying the draw function on the software target."],
+    "Parameters": ["$sPath - destination file", "$sScene - name of the draw function; empty uses the one given to _Nova_Run()"],
+    "Return values": ["Success: 1. Failure: 0 and @error = $NOVA_ERR_STATE, $NOVA_ERR_IO or $NOVA_ERR_HR."],
+    "Remarks": ["Call it OUTSIDE the draw phase - inside _Nova_Update(), or after _Nova_Run() returns.", "The pixels are the ones the engine computed, not a screenshot of the desktop: that is what makes the pixel locks in tests/ possible."],
+    "Related": ["_Nova_CaptureSize", "__NC_GdipPng"],
+    "Example": ["_Nova_Capture(@ScriptDir & \"\\_reference.png\", \"Scene\")"]
+  },
+  "_Nova_CaptureSize": {
+    "Description": ["Reports the real size of the capture device."],
+    "Parameters": ["$iW - receives the width in pixels", "$iH - receives the height in pixels"],
+    "Return values": ["Success: 1. Failure: 0 when the rig was never built, both sizes set to 0."],
+    "Remarks": ["Lets a test check the PNG against the window instead of assuming they agree."]
+  }
+}
